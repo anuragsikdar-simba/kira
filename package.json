@@ -1,0 +1,31 @@
+{
+  "name": "kira",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Kira: personal executive-assistant control plane, PWA and executor node",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "build": "node scripts/build.js",
+    "start": "node scripts/build.js && node server/index.js",
+    "node": "node node-agent/agent.js",
+    "voice:setup": "node scripts/setup-voice.js",
+    "pair": "node scripts/pair.js",
+    "node:add": "node scripts/add-node.js",
+    "browser:login": "node scripts/browser-login.js",
+    "service": "node scripts/service.js",
+    "test": "node scripts/build.js && node test/smoke.js"
+  },
+  "dependencies": {
+    "@elevenlabs/client": "^1.36.1",
+    "puppeteer-core": "^25.17.0",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,13 @@
+# HTTPS front door for Kira on a VPS. Caddy obtains and renews the certificate
+# itself; the Kira server keeps listening on loopback only.
+#
+# Replace the hostname with the name that points at this server (your own
+# subdomain, or the hostname the VPS provider gave it), then:
+#   sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+kira.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8787 {
+		# Chat replies and live updates are streamed; do not buffer them.
+		flush_interval -1
+	}
+}

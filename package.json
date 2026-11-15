@@ -17,11 +17,13 @@
     "node:add": "node scripts/add-node.js",
     "browser:login": "node scripts/browser-login.js",
     "service": "node scripts/service.js",
-    "test": "node scripts/build.js && node test/smoke.js"
+    "probe:gate": "node scripts/gate-probe.js",
+    "test": "node scripts/gate-probe.js && node test/verify.js && node test/knowledge.js && node scripts/build.js && node test/smoke.js"
   },
   "dependencies": {
     "@elevenlabs/client": "^1.36.1",
     "puppeteer-core": "^25.17.0",
+    "three": "^0.187.0",
     "web-push": "^4.0.0",
     "ws": "^8.23.0"
   },

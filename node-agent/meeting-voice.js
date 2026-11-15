@@ -30,20 +30,48 @@ export function voiceBridge() {
   // --- mouth: a virtual microphone ---------------------------------------
   let out;
   let mic;
+  let meter;
   const mouth = () => {
     if (!out) {
       out = new AudioContext({ sampleRate: 48000 });
       mic = out.createMediaStreamDestination();
+      // Measures her speech without playing it on this computer: the analyser ends in a muted gain.
+      meter = out.createAnalyser();
+      meter.fftSize = 512;
+      const mute = out.createGain();
+      mute.gain.value = 0;
+      meter.connect(mute).connect(out.destination);
     }
     return mic;
   };
+  /** 0..1, how loud her voice is right now. */
+  K.level = () => {
+    if (!meter) return 0;
+    const samples = new Uint8Array(meter.fftSize);
+    meter.getByteTimeDomainData(samples);
+    let sum = 0;
+    for (const s of samples) sum += ((s - 128) / 128) ** 2;
+    return Math.min(1, Math.sqrt(sum / samples.length) * 3);
+  };
+  // --- face: a virtual camera, when the avatar script was injected --------
+  const hasAvatar = () => typeof window.__kiraAvatarCamera === 'function';
+  const face = () => {
+    K.cam ??= window.__kiraAvatarCamera(() => K.playing.length > 0, () => K.level());
+    // A clone per request: Meet stops the tracks it is given when the camera is switched off.
+    return K.cam.clone().getVideoTracks();
+  };
   const realEnumerate = media.enumerateDevices.bind(media);
   media.enumerateDevices = async () => [
-    ...(await realEnumerate()).filter((device) => device.kind !== 'audioinput'),
+    ...(await realEnumerate()).filter((device) => device.kind !== 'audioinput' && !(hasAvatar() && device.kind === 'videoinput')),
     { deviceId: 'kira-voice', groupId: 'kira', kind: 'audioinput', label: 'Kira voice', toJSON() { return this; } },
+    ...(hasAvatar() ? [{ deviceId: 'kira-face', groupId: 'kira', kind: 'videoinput', label: 'Kira', toJSON() { return this; } }] : []),
   ];
   const realGetUserMedia = media.getUserMedia.bind(media);
-  media.getUserMedia = async (constraints) => (constraints?.audio ? mouth().stream : realGetUserMedia(constraints));
+  media.getUserMedia = async (constraints) => {
+    const video = constraints?.video && hasAvatar() ? face() : [];
+    if (constraints?.audio) return video.length ? new MediaStream([...mouth().stream.getAudioTracks(), ...video]) : mouth().stream;
+    return video.length ? new MediaStream(video) : realGetUserMedia(constraints);
+  };
 
   function speak(base64) {
     mouth();
@@ -55,6 +83,7 @@ export function voiceBridge() {
     const source = out.createBufferSource();
     source.buffer = buffer;
     source.connect(mic);
+    source.connect(meter);
     const at = Math.max(out.currentTime + 0.05, K.playHead);
     source.start(at);
     K.playHead = at + buffer.duration;
@@ -100,6 +129,7 @@ export function voiceBridge() {
     ears.createMediaStreamSource(stream).connect(tap);
   }
   K.listenTo = listenTo; // also lets a test feed in a recording
+  K.speak = speak; // …and play one back
 
   // Meet plays the other participants through <audio> elements.
   setInterval(() => {

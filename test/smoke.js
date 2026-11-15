@@ -3,8 +3,8 @@
 // stands in for omp. Everything else (pairing, the turn loop, the approval
 // gate, the node hub, the voice relay) is the real code over real sockets.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,6 +118,7 @@ writeFileSync(
   `#!/usr/bin/env node
 const fs = require('node:fs');
 const prompt = fs.readFileSync(process.argv.at(-1).slice(1), 'utf8');
+fs.writeFileSync(require('node:path').join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));
 const emit = (event) => console.log(JSON.stringify(event));
 // Like real omp, wait for stdin to end first: an agent that leaves it open hangs here.
 process.stdin.resume();
@@ -173,6 +174,8 @@ try {
     KIRA_PUBLIC_URL: BASE,
     KIRA_DATA_DIR: path.join(tmp, 'data'),
     KIRA_SECRET: 'smoke-test-secret-smoke-test-secret-0123456789',
+    // Background learning makes its own model calls, which would reorder the scripted ones asserted below; it has its own test.
+    KIRA_LEARN: 'off',
     KIRA_LLM_BASE_URL: `http://127.0.0.1:${LLM_PORT}`,
     KIRA_LLM_API_KEY: 'x',
     KIRA_LLM_MODEL: 'scripted',
@@ -254,7 +257,11 @@ try {
 
   const node = (await api('/api/nodes', { method: 'POST', body: { name: 'Smoke laptop' } })).json;
   // The stub omp needs no browser; keep the test from starting a real Chrome on this machine.
-  const agentEnv = { KIRA_URL: BASE, KIRA_OMP_BIN: fakeOmp, KIRA_WORKDIR: path.join(tmp, 'work'), KIRA_TASK_BROWSER: 'off' };
+  // A repository on the computer: the node reports it, and the server shows it as a project.
+  const shop = path.join(tmp, 'repos', 'shop');
+  mkdirSync(shop, { recursive: true });
+  for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Open the shop']]) execFileSync('git', ['-C', shop, ...args], { stdio: 'ignore' });
+  const agentEnv = { KIRA_URL: BASE, KIRA_OMP_BIN: fakeOmp, KIRA_WORKDIR: path.join(tmp, 'work'), KIRA_TASK_BROWSER: 'off', KIRA_REPOS: path.join(tmp, 'repos') };
   const rogue = start('node-agent/agent.js', { ...agentEnv, KIRA_NODE_TOKEN: 'not-a-real-token' });
   await until(() => /token rejected/i.test(rogue.log), 'bad node token to be rejected');
   start('node-agent/agent.js', { ...agentEnv, KIRA_NODE_TOKEN: node.token });
@@ -263,6 +270,9 @@ try {
     return current.status === 'done' && current;
   }, 'task to finish on the node');
   assert.equal(task.result, 'Did: Say pong');
+  const ompArgs = JSON.parse(readFileSync(path.join(tmp, 'args.json'), 'utf8'));
+  assert.ok(ompArgs.at(ompArgs.indexOf('--hook') + 1)?.endsWith('gate-hook.js'), 'every task runs with the safety gate loaded');
+  assert.ok(ompArgs.includes('--max-cost'), 'every task has a spend ceiling');
   assert.match(task.outputTail, /▸ bash: Working\npong/);
   // What the agent saw is relayed and served to the owner's devices only.
   assert.ok(task.shotAt);
@@ -271,6 +281,12 @@ try {
   assert.equal((await fetch(`${BASE}/api/tasks/${task.id}/screenshot`)).status, 401);
   assert.deepEqual((await api('/api/status')).json.nodesOnline, [node.node.id]);
   assert.equal(task.computer, 'Smoke laptop');
+  const projects = await until(async () => {
+    const listed = JSON.parse((await api('/api/voice/tool', { method: 'POST', body: { name: 'project_list', arguments: {} } })).json.result).data;
+    return listed.length && listed;
+  }, 'the computer to report its repository').catch(() => null);
+  assert.ok(projects, 'a repository on the computer shows up as a project');
+  assert.deepEqual([projects[0].name, projects[0].lastCommit, projects[0].computer], ['shop', 'Open the shop', 'Smoke laptop']);
   assert.equal((await statusLines()).at(-1), 'Task finished on Smoke laptop:\n\nDid: Say pong');
   assert.ok(!(await statusLines()).some((line) => /Done, as you approved: Run on/.test(line)), 'a computer task reports once, when it finishes');
   step('approved task queues, dispatches to the node, streams output and completes');
@@ -517,5 +533,7 @@ try {
   for (const child of children) child.kill();
   llm.close();
   llm.closeAllConnections();
-  rmSync(tmp, { recursive: true, force: true });
+  // Windows will not delete a directory a child still has open as its cwd: wait for them to exit first.
+  await Promise.all(children.map((child) => (child.exitCode !== null || child.signalCode ? null : new Promise((resolve) => child.once('exit', resolve)))));
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

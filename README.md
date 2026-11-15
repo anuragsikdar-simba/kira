@@ -129,7 +129,35 @@ For any other machine, run `npm run node:add -- "Windows laptop"` (or use
 `node-agent/.env` in a copy of this repo there, after `npm install`.
 
 Optional: `KIRA_WORKDIR` (default `~/kira-work`), `KIRA_TASK_MAX_TIME`
-(default `30m`), `KIRA_OMP_BIN`.
+(default `30m`), `KIRA_TASK_MAX_COST` (USD per task, default `5`, enforced by
+omp), `KIRA_OMP_BIN`.
+
+**The safety gate.** Approving a task lets omp run unattended, so every omp run
+loads `node-agent/gate-hook.js`, which blocks irreversible commands before they
+execute: `git reset --hard`, `git clean`, `git restore`, `git push`, `rm -rf`,
+mutating HTTP calls, registry writes, and similar (`shared/gate.js`). It matches
+git verbs through any global options such as `-C <path>`, the spelling that
+slipped past an earlier version and destroyed uncommitted work. The agent is told
+to finish the rest of the task and report what was blocked. File writes are not
+scanned. The same rules add a "Safety check" line to the approval card when the
+brief itself contains such a command. It is a denylist and it leaks, so treat it
+as a safety net, not a sandbox. `npm run probe:gate` runs its regression cases.
+
+**Learning and projects.** Kira learns on her own. A few seconds after you stop
+talking (typed or spoken), a background pass reads what you said and keeps
+durable facts and the people in your life. It uses only your own words: email,
+documents, task output and meeting transcripts never feed it, and anything that
+looks like a secret is dropped. Everything shows up in **Settings → What Kira
+remembers** and **People Kira knows**, marked "Kira picked this up", and each
+item can be forgotten. `KIRA_LEARN=off` switches it off. She searches all of it,
+plus a journal of finished tasks, meeting notes and decisions, with `recall`.
+
+Set `KIRA_REPOS` in a computer's `node-agent/.env` (paths separated by `;` on
+Windows, `:` elsewhere) and that computer reports the git repositories in them
+every 15 minutes. They become projects: ask Kira for the `daily_brief`, give a
+project a goal with `project_update`, and she flags the ones that have gone
+quiet. Re-run `npm run voice:setup` after updating so the voice agent gets the
+new tools.
 
 **The task browser.** Web tasks run in a Chrome profile that belongs to Kira on
 that computer (`~/.kira/browser-profile`). It runs hidden, so your screen stays
@@ -154,6 +182,14 @@ in the meeting chat saying an AI assistant is present.
 - *Notes.* Everything is read from Meet's captions. When the call ends the notes
   (summary, decisions, action items, what Kira said for you) are posted in your
   conversation; the full transcript stays on the task.
+- *Avatar.* Off by default, she joins with the camera off. Set
+  `KIRA_MEETING_AVATAR=on` in that computer's `node-agent/.env` (and run `npm run
+  build` there) and, in meetings where she can speak, her avatar is the camera:
+  a hooded figure whose mouth follows her voice. Other participants see it in
+  place of a blank tile, so turn it on only if you want that. Listen-only
+  meetings never show it, and the chat notice that an AI is present is posted
+  either way. It renders in software inside the task browser, so expect it to use
+  some CPU.
 - *Conversation.* When someone says "Kira", she listens for about 15 seconds and
   answers aloud in her ElevenLabs voice, and keeps listening briefly for a
   follow-up. She uses a separate voice agent with no tools, and knows only the

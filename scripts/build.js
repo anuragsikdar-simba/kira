@@ -1,4 +1,5 @@
-// Bundles the PWA. The voice SDK is split out and loaded only when voice starts.
+// Bundles the PWA (the voice SDK and avatar are split out and loaded only when a call starts), and the
+// avatar camera that computers inject into Google Meet.
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,15 @@ await build({
   splitting: true,
   minify: true,
   sourcemap: true,
+  target: ['es2022'],
+  logLevel: 'warning',
+});
+await build({
+  entryPoints: [path.join(root, 'web', 'src', 'avatar-camera.js')],
+  outfile: path.join(root, 'node-agent', 'assets', 'avatar-camera.js'),
+  bundle: true,
+  format: 'iife',
+  minify: true,
   target: ['es2022'],
   logLevel: 'warning',
 });

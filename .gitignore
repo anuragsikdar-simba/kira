@@ -2,4 +2,5 @@ node_modules/
 data/
 .env
 web/public/assets/
+node-agent/assets/
 deploy/vps.env

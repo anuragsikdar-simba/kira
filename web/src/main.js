@@ -291,7 +291,9 @@ function paintVoice() {
     chat.voicebar.replaceChildren();
     return;
   }
+  // The avatar element is long-lived: re-attaching it keeps its canvas alive across repaints and tab switches.
   chat.voicebar.replaceChildren(
+    ...[state.voice.avatar?.el].filter(Boolean),
     h('div', { class: 'voicebar' },
       h('span', {}, state.voice.label),
       state.voice.session && h('button', { class: 'danger', onclick: () => state.voice.session.endSession() }, 'End'),
@@ -301,27 +303,47 @@ function paintVoice() {
 
 async function toggleVoice() {
   if (state.voice) return;
-  state.voice = { label: 'Connecting…', session: null };
+  state.voice = { label: 'Connecting…', session: null, avatar: null };
   paintVoice();
+  const call = state.voice;
   const setLabel = (label) => {
-    if (!state.voice) return;
-    state.voice.label = label;
+    if (state.voice !== call) return;
+    call.label = label;
     paintVoice();
   };
   const end = () => {
+    if (state.voice !== call) return;
+    call.avatar?.dispose();
     state.voice = null;
     paintVoice();
   };
   try {
-    const [{ startVoice }, session] = await Promise.all([import('./voice.js'), api('/api/voice/session')]);
-    state.voice.session = await startVoice({
+    const [{ startVoice }, { mountAvatar }, session] = await Promise.all([
+      import('./voice.js'),
+      import('./avatar.js'),
+      api('/api/voice/session'),
+    ]);
+    try {
+      call.avatar = mountAvatar({
+        getOutputVolume: () => call.session?.getOutputVolume() ?? 0,
+        getInputVolume: () => call.session?.getInputVolume() ?? 0,
+      });
+    } catch {
+      call.avatar = null; // no WebGL: the call still works without a face
+    }
+    paintVoice();
+    call.session = await startVoice({
       session,
       post: (path, body) => api(path, { method: 'POST', body }),
       onStatus: (status) => status === 'connecting' && setLabel('Connecting…'),
-      onMode: (mode) => setLabel(mode === 'speaking' ? 'Kira is speaking' : 'Listening…'),
+      onMode: (mode) => {
+        call.avatar?.setMode(mode === 'speaking' ? 'speaking' : 'listening');
+        setLabel(mode === 'speaking' ? 'Kira is speaking' : 'Listening…');
+      },
       onEnd: end,
       onError: (message) => setLabel(`Voice error: ${message}`),
     });
+    call.avatar?.setMode('listening');
     setLabel('Listening…');
   } catch (err) {
     end();
@@ -388,7 +410,7 @@ function paintTasks() {
 
 async function loadSettings() {
   const [devices, nodes, memories, status] = await Promise.all([api('/api/devices'), api('/api/nodes'), api('/api/memories'), api('/api/status')]);
-  state.settings = { devices: devices.devices, current: devices.current, nodes: nodes.nodes, memories: memories.memories, profile: memories.profile };
+  state.settings = { devices: devices.devices, current: devices.current, nodes: nodes.nodes, memories: memories.memories, people: memories.people, profile: memories.profile };
   state.status = status;
 }
 
@@ -499,11 +521,21 @@ function paintSettings() {
     ...(settings.memories.length
       ? settings.memories.map((memory) =>
           h('div', { class: 'card row' },
-            h('div', { class: 'grow' }, memory.text),
+            h('div', { class: 'grow' }, memory.text, memory.source === 'learned' && h('div', { class: 'dim' }, 'Kira picked this up')),
             h('button', { class: 'quiet', onclick: () => act(() => api(`/api/memories/${memory.id}`, { method: 'DELETE' })) }, 'Forget'),
           ),
         )
-      : [!settings.profile && h('div', { class: 'dim' }, 'Nothing yet. Kira saves standing preferences as you mention them.')]),
+      : [!settings.profile && !settings.people.length && h('div', { class: 'dim' }, 'Nothing yet. Kira learns from what you tell her, and you can see and delete everything here.')]),
+
+    h('h2', {}, 'People Kira knows'),
+    ...(settings.people.length
+      ? settings.people.map((person) =>
+          h('div', { class: 'card row' },
+            h('div', { class: 'grow' }, h('div', {}, person.name, person.relationship && h('span', { class: 'dim' }, ` · ${person.relationship}`)), person.notes && h('div', { class: 'dim' }, person.notes)),
+            h('button', { class: 'quiet', onclick: () => confirm(`Forget everything about ${person.name}?`) && act(() => api(`/api/people/${person.id}`, { method: 'DELETE' })) }, 'Forget'),
+          ),
+        )
+      : [h('div', { class: 'dim' }, 'No one yet. People you mention appear here.')]),
   );
 }
 

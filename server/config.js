@@ -22,6 +22,8 @@ export const config = {
   secret: env.KIRA_SECRET,
   ownerName: env.KIRA_OWNER_NAME || 'the owner',
   timezone: env.KIRA_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  // Background learning from the owner's own words. `off` stops it entirely.
+  learn: env.KIRA_LEARN !== 'off',
   llm: {
     baseUrl: (env.KIRA_LLM_BASE_URL || '').replace(/\/+$/, ''),
     apiKey: env.KIRA_LLM_API_KEY || '',

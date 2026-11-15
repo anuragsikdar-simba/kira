@@ -1,3 +1,5 @@
+import { dailyBrief, journalAdd, listProjects, recall, updateProject } from './knowledge.js';
+import { classify, describe } from '../shared/gate.js';
 import { db, now } from './db.js';
 import * as google from './google.js';
 import { createTask, listComputers, listTasks, resolveComputer } from './nodes.js';
@@ -168,7 +170,12 @@ export const TOOLS = [
     reportsLater: true,
     // Fails the call up front, so the owner is never asked to approve a task for a computer that does not exist.
     check: (a) => void (a.computer && resolveComputer(a.computer)),
-    summarize: (a) => `Run on ${a.computer ? resolveComputer(a.computer).name : 'any free computer'}\n\n${a.instruction}`,
+    summarize: (a) => {
+      const verdict = classify(a.instruction);
+      // Commands pasted into the brief get named on the card; the executor also refuses them at run time.
+      const warning = verdict.risk === 'safe' ? '' : `\n\nSafety check: ${describe(verdict)}${verdict.risk === 'irreversible' ? '. The computer will refuse these steps and report them back.' : ''}`;
+      return `Run on ${a.computer ? resolveComputer(a.computer).name : 'any free computer'}\n\n${a.instruction}${warning}`;
+    },
     run: ({ instruction, computer }, { approvalId }) => {
       const target = computer ? resolveComputer(computer) : null;
       const task = createTask(instruction, { approvalId, targetNodeId: target?.id ?? null });
@@ -258,6 +265,68 @@ export const TOOLS = [
     description: 'Delete a stored memory by its number.',
     parameters: { type: 'object', properties: { id: { type: 'integer', description: 'Memory number' } }, required: ['id'] },
     run: ({ id }) => ({ forgotten: db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0 }),
+  },
+  {
+    name: 'recall',
+    description: 'Search everything you know: memories, people, and the journal of past tasks, meetings, decisions and project activity. Use it before saying you do not know or remember something, and when the owner refers to something from the past.',
+    parameters: { type: 'object', properties: { query: str('Words to look for, e.g. a person, project or topic') }, required: ['query'] },
+    untrusted: true,
+    run: ({ query }) => recall(query, 8),
+  },
+  {
+    name: 'forget_person',
+    description: 'Delete what you know about a person, by name.',
+    parameters: { type: 'object', properties: { name: str('The person\'s name') }, required: ['name'] },
+    run: ({ name }) => ({ forgotten: db.prepare('DELETE FROM people WHERE name = ?').run(name).changes > 0 }),
+  },
+  {
+    name: 'journal_add',
+    description: 'Write an entry in your journal: a decision the owner made, something worth noticing, or a milestone reached. Use it for things that should be findable later with recall but are not standing facts about the owner.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: str('decision, observation or milestone'),
+        title: str('One line'),
+        body: str('Detail, optional'),
+        project: str('Project id this is about, optional'),
+        importance: { type: 'integer', description: '1-10, default 5' },
+      },
+      required: ['kind', 'title'],
+    },
+    check: (a) => {
+      if (!['decision', 'observation', 'milestone'].includes(a.kind)) throw new Error('kind must be decision, observation or milestone');
+    },
+    run: ({ kind, title, body, project, importance }) => ({ id: journalAdd({ kind, title, body, projectId: project ?? null, importance: importance ?? 5, source: 'kira' }) }),
+  },
+  {
+    name: 'project_list',
+    description: 'The code projects your computers report: goal, last commit, uncommitted files, and whether work has gone quiet. Projects appear on their own for repositories listed in a computer\'s KIRA_REPOS.',
+    parameters: { type: 'object', properties: {} },
+    untrusted: true,
+    run: () => listProjects(),
+  },
+  {
+    name: 'project_update',
+    description: 'Set what a project is for (its goal, i.e. what finished looks like), its status (active, paused, done, archived), how many days of silence count as stale, or rename it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: str('Project id from project_list'),
+        goal: str('What finished looks like'),
+        status: str('active, paused, done or archived'),
+        cadence_days: { type: 'integer', description: 'Days without a commit before it counts as stale, 1-365' },
+        name: str('New display name'),
+      },
+      required: ['id'],
+    },
+    run: ({ id, ...fields }) => updateProject(id, fields),
+  },
+  {
+    name: 'daily_brief',
+    description: 'What changed in the last day and what is worth doing next: finished and failed tasks, project activity, approvals waiting, stale projects. Use it when the owner asks what is going on or what to do, then say it in your own words, briefly.',
+    parameters: { type: 'object', properties: {} },
+    untrusted: true,
+    run: () => dailyBrief(),
   },
   ...WORKSPACE_TOOLS,
 ];

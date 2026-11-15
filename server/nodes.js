@@ -4,6 +4,7 @@ import { randomId } from './crypto.js';
 import { audit, db, now } from './db.js';
 import { notify, publish } from './events.js';
 import { postStatus } from './thread.js';
+import { ingestProjects, journalAdd } from './knowledge.js';
 
 const OUTPUT_CAP = 200_000;
 
@@ -112,6 +113,16 @@ function finish(id, status, result) {
   audit('kira', 'task_finished', { id, status });
   const task = getTask(id);
   publish('task', task);
+  // Finished work is findable later with recall ("what happened with the invoices?").
+  if (status !== 'cancelled' && !task.meeting_link) {
+    journalAdd({
+      kind: 'task',
+      title: `Computer task ${status === 'done' ? 'finished' : 'failed'}: ${task.instruction.split('\n')[0]}`,
+      body: task.result || '',
+      importance: status === 'failed' ? 6 : 5,
+      source: 'kira',
+    });
+  }
   // Spoken lines look like "[14:05] Anna: …"; progress lines start with "▸".
   const transcript = task.meeting_link ? taskRow(id).output.split('\n').filter((l) => /^\[\d\d:\d\d\] /.test(l)).join('\n') : '';
   if (transcript) {
@@ -138,6 +149,7 @@ async function reportMeeting(task, transcript) {
     console.error('meeting notes failed:', err.message);
     notes = `I could not write up the notes (${err.message}). The full transcript is on the task in the Tasks tab.`;
   }
+  if (!notes.startsWith('I could not write up')) journalAdd({ kind: 'note', title: `Meeting notes: ${task.instruction.split('\n')[0]}`, body: notes, importance: 7, source: 'kira' });
   postStatus(`Meeting notes: ${task.instruction.split('\n')[0]}\n${task.result || ''}\n\n${notes}`);
   notify({ title: 'Meeting notes are ready', body: notes.slice(0, 160), tag: `task-${task.id}`, view: 'chat' });
 }
@@ -165,6 +177,15 @@ function onNodeMessage(node, raw) {
     return;
   }
   const conn = online.get(node.id);
+  // A computer reports on its repositories whenever it likes, outside any task.
+  if (conn && msg.type === 'projects') {
+    try {
+      ingestProjects(node.id, msg.repos);
+    } catch (err) {
+      console.error('project report ignored:', err.message);
+    }
+    return;
+  }
   // A node may only report on the task this hub handed it.
   if (!conn || !msg.taskId || msg.taskId !== conn.taskId) return;
   if (msg.type === 'output' && typeof msg.text === 'string') {

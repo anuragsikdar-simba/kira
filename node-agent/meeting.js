@@ -151,16 +151,18 @@ const participantCount = (page) =>
  * (or { error }); it is called each time Kira needs to start talking.
  * Resolves with { minutes, lines, ended }.
  */
-export async function attendMeeting({ link, browserUrl, say, line, screenshot, signal, voiceSession, continuous = false, admitGuests = false, maxMinutes = 180 }) {
+export async function attendMeeting({ link, browserUrl, say, line, screenshot, signal, voiceSession, avatarScript, continuous = false, admitGuests = false, maxMinutes = 180 }) {
   const browser = await puppeteer.connect({ browserURL: browserUrl, defaultViewport: { width: 1280, height: 800 } });
-  // The camera is never granted. The "microphone" Meet gets is Kira's voice, not this computer's.
-  await browser.defaultBrowserContext().overridePermissions(new URL(link).origin, voiceSession ? ['microphone'] : []);
+  // This computer's own camera and microphone are never used. The "microphone" Meet gets is Kira's voice, and the
+  // "camera" (only when avatarScript is given) is her avatar.
+  await browser.defaultBrowserContext().overridePermissions(new URL(link).origin, voiceSession ? (avatarScript ? ['microphone', 'camera'] : ['microphone']) : []);
   const page = await browser.newPage();
   if (voiceSession) {
     // Meet's content policy would block the connection to the voice service.
     await page.setBypassCSP(true);
     await page.exposeFunction('__kiraVoiceSession', () => voiceSession().catch((err) => ({ error: err.message })));
     await page.exposeFunction('__kiraLog', (text) => say(`Voice: ${text}`));
+    if (avatarScript) await page.evaluateOnNewDocument(avatarScript);
     await page.evaluateOnNewDocument(voiceBridge);
   }
   const started = Date.now();

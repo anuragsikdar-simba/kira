@@ -178,7 +178,11 @@ router.add('POST', '/api/google/disconnect', ({ res, device }) => {
 
 router.add('GET', '/api/memories', ({ res }) => {
   const profile = getProfile();
-  ok(res, { memories: db.prepare('SELECT id, text, created_at FROM memories ORDER BY id DESC').all(), profile: profile && { characters: profile.length } });
+  ok(res, {
+    memories: db.prepare('SELECT id, text, created_at, source FROM memories ORDER BY id DESC').all(),
+    people: db.prepare('SELECT id, name, relationship, notes, last_seen, mentions FROM people ORDER BY last_seen DESC').all(),
+    profile: profile && { characters: profile.length },
+  });
 });
 router.add('DELETE', '/api/profile', ({ res, device }) => {
   deleteProfile(device.id);
@@ -187,6 +191,11 @@ router.add('DELETE', '/api/profile', ({ res, device }) => {
 router.add('DELETE', '/api/memories/:id', ({ res, params, device }) => {
   db.prepare('DELETE FROM memories WHERE id = ?').run(Number(params.id));
   audit(device.id, 'memory_deleted', { id: params.id });
+  ok(res);
+});
+router.add('DELETE', '/api/people/:id', ({ res, params, device }) => {
+  db.prepare('DELETE FROM people WHERE id = ?').run(Number(params.id));
+  audit(device.id, 'person_deleted', { id: params.id });
   ok(res);
 });
 router.add('GET', '/api/audit', ({ res }) => ok(res, { entries: db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 200').all() }));

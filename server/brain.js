@@ -5,10 +5,15 @@ import { googleStatus } from './google.js';
 import { getProfile } from './profile.js';
 import { listComputers, listTasks } from './nodes.js';
 import { persist, recentHistory, transcript } from './thread.js';
+import { createLearner } from './learn.js';
+import { listProjects, peopleLines, relevantLines } from './knowledge.js';
 import { toolByName, toolSchemas, validateArgs } from './tools.js';
 
 const MAX_STEPS = 8;
 const RESULT_CAP = 30_000;
+
+// Learns from what the owner says, a little after they stop talking. Never blocks a reply.
+const learner = createLearner(async (messages) => (await complete(messages, undefined, { useTools: false })).content, { enabled: () => config.learn && llmConfigured });
 
 // --- System prompt ---------------------------------------------------------
 
@@ -28,7 +33,7 @@ const RULES = [
 ];
 
 /** What changes between conversations: integrations, approvals, tasks, memory. */
-function stateLines() {
+function stateLines(query = '') {
   const memories = db.prepare('SELECT id, text FROM memories ORDER BY id DESC LIMIT 60').all();
   const google = googleStatus();
   const lines = ['# State'];
@@ -49,12 +54,22 @@ function stateLines() {
     lines.push('', '# What you remember');
     for (const m of memories) lines.push(`- [${m.id}] ${m.text}`);
   }
+  const people = peopleLines();
+  if (people.length) lines.push('', '# People you know', ...people);
+  const projects = listProjects().filter((p) => p.status === 'active').slice(0, 8);
+  if (projects.length) {
+    lines.push('', '# Projects you watch');
+    for (const p of projects) lines.push(`- ${p.id}: ${p.name}${p.goal ? ` (goal: ${p.goal})` : ' (no goal set)'}${p.stale ? `, quiet for ${p.daysSinceCommit} days` : ''}${p.uncommittedFiles ? `, ${p.uncommittedFiles} uncommitted files` : ''}`);
+  }
+  // Older memories, people and journal entries that bear on what was just said.
+  const related = query ? relevantLines(query, new Set(memories.map((m) => m.id))) : [];
+  if (related.length) lines.push('', '# Possibly relevant (from your memory and journal)', ...related);
   return lines;
 }
 
-function systemPrompt() {
+function systemPrompt(query) {
   const clock = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeStyle: 'long', timeZone: config.timezone }).format(new Date());
-  return [...RULES, '', `Now: ${clock} (${config.timezone}).`, '', ...stateLines()].join('\n');
+  return [...RULES, '', `Now: ${clock} (${config.timezone}).`, '', ...stateLines(query)].join('\n');
 }
 
 /**
@@ -87,6 +102,7 @@ export function voiceContext() {
 
 export function recordVoiceMessage(role, text) {
   persist({ role, content: text }, 'voice');
+  learner.note(role === 'user' ? 'user' : 'assistant', text);
 }
 
 /**
@@ -238,7 +254,7 @@ export async function executeTool(name, rawArgs) {
 async function turn(text, { onDelta, onTool }) {
   if (!llmConfigured) throw new Error('No LLM configured: set KIRA_LLM_BASE_URL, KIRA_LLM_API_KEY and KIRA_LLM_MODEL in .env');
   persist({ role: 'user', content: text }, 'chat');
-  const context = [{ role: 'system', content: systemPrompt() }, ...recentHistory()];
+  const context = [{ role: 'system', content: systemPrompt(text) }, ...recentHistory()];
   // Appended only as consistent units (a reply, or a tool call with all its results).
   const fresh = [];
   let partial = '';
@@ -306,7 +322,9 @@ export async function writeMeetingNotes(task, transcript) {
 
 /** Runs one typed owner turn. Turns are serialised so the thread stays ordered. */
 export function runTurn(text, hooks = {}) {
+  learner.note('user', text);
   const run = queue.then(() => turn(text, hooks));
   queue = run.catch(() => {});
+  run.then((reply) => learner.note('assistant', reply)).catch(() => {});
   return run;
 }
